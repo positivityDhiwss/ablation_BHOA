@@ -37,4 +37,3 @@ py -3.10 -m ablation_bhoa.run_pilot --dataset both --seeds 30 `
     --out results/main_ablation
 ```
 
-*(Untuk mereproduksi ulang pengaturan pilot lama v0.1.0, gunakan flag `--hoa-mode text --lf-scale 1.0 --budget 600 --final-train-size 5000 --no-dedup-unsw`.)*
