@@ -1,21 +1,6 @@
-"""
-sanity_check.py
-===============
-Validasi implementasi pada dataset kecil (Breast Cancer Wisconsin, 30 fitur) SEBELUM
-eksperimen NIDS (Bab III proposal). Memeriksa konfigurasi terkunci Lampiran A (`hoa_mode="matlab"`,
-`lf_scale=0.05`, `S2`):
+"""Cek implementasi pada Breast Cancer Wisconsin sebelum eksperimen NIDS.
 
-  1. Populasi awal (X0 & V0) identik antar-varian untuk seed yang sama.
-  2. Jumlah permintaan fitness == anggaran (persis) untuk semua varian.
-  3. requests == evals + cache_hits.
-  4. Semua mask terbaik valid (biner, tidak kosong, dimensi benar).
-  5a/5b. Log operator: LF hanya aktif pada V1/V3, LS hanya aktif pada V2/V3.
-  6. Determinisme: run ulang dengan seed sama menghasilkan hasil identik.
-  7. Trace best-so-far monoton tidak naik dan panjangnya == anggaran.
-  8. Generator acak terpisah: V0 dan V2 memakai urutan bilangan acak HOA yang sama
-     sampai LS pertama kali dipanggil.
-
-Jalankan:  py -3.10 -m ablation_bhoa.sanity_check
+  py -3.10 -m ablation_bhoa.sanity_check
 """
 from __future__ import annotations
 
