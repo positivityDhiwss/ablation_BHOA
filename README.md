@@ -1,6 +1,6 @@
-# ablation_bhoa (v0.2.0) — Kode Eksperimen Studi Ablasi Lévy Flight pada BHOA
+# ablation_bhoa (v0.2.0) — Kode Implementasi Studi Ablasi Lévy Flight pada BHOA
 
-Implementasi terkunci (Lampiran A proposal) untuk **"Studi Ablasi Lévy Flight pada Binary Horse Herd Optimization Algorithm (BHOA) untuk Seleksi Fitur Network Intrusion Detection System Berbasis Machine Learning"**.
+Implementasi (Lampiran A proposal) untuk **"Studi Ablasi Lévy Flight pada Binary Horse Herd Optimization Algorithm (BHOA) untuk Seleksi Fitur Network Intrusion Detection System Berbasis Machine Learning"**.
 
 ## Struktur
 
