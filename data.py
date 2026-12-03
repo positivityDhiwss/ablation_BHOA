@@ -29,7 +29,10 @@ def sha256_file(path: str, chunk: int = 1 << 20) -> str:
 
 def feature_hashes(df: pd.DataFrame, features: List[str]) -> np.ndarray:
     """Hash per baris, untuk cek duplikat antar-partisi."""
-    return pd.util.hash_pandas_object(df[features], index=False).to_numpy()
+    # samakan tipe numerik, karena 80 (int) dan 80.0 (float) menghasilkan hash berbeda
+    x = df[features]
+    x = x.astype({c: "float64" for c in x.select_dtypes(include="number").columns})
+    return pd.util.hash_pandas_object(x, index=False).to_numpy()
 
 
 def _stratified_group_split(df: pd.DataFrame, features: List[str], test_size: float,
