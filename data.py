@@ -1,24 +1,11 @@
-"""
-data.py
-=======
-Pemuatan data, pembagian (split) bebas kebocoran, dan prapemrosesan berbasis
-"fitur asli" (satu bit seleksi = satu fitur asli, termasuk seluruh kolom one-hot-nya).
+"""Pemuatan data, split, dan prapemrosesan.
 
-Protokol Terkunci Eksperimen Utama (Bab III & Lampiran A proposal):
-  * UNSW-NB15  : berkas kurasi Kaggle 36 kolom (34 fitur kandidat setelah buang attack_cat/id).
-                 Pada eksperimen utama, data pengembangan (`training-set`) dideduplikasi
-                 sebelum pembagian internal pencarian untuk mencegah kebocoran baris duplikat (P3).
-                 Evaluasi akhir dilaporkan pada `testing-set` standar utuh sekaligus versi
-                 terdeduplikasi (`test_dedup`) sebagai analisis sensitivitas.
-  * CIC-IDS2017: mendukung dua mode:
-                 (1) Mode disjoint utama (`test_csv` diberikan): `dev` dan `test` berasal dari
-                     berkas terpisah yang dibentuk dari 8 berkas mentah MachineLearningCVE,
-                     dengan verifikasi tegas 0 irisan kelompok vektor fitur antar-partisi.
-                 (2) Mode berkas tunggal (pilot): duplikat dihapus, lalu split 70:30 terstratifikasi
-                     berbasis kelompok vektor fitur identik (`StratifiedGroupKFold`).
-                 Kolom `Destination Port` dipertahankan sebagai kandidat aktif dan diaudit di Bab IV.
-  * Seluruh transformasi (imputasi, one-hot, Min-Max) di-fit hanya pada bagian pelatihan
-    tahap yang bersangkutan, lalu diterapkan ke bagian validasi/uji.
+Satu bit seleksi mewakili satu fitur asli (termasuk semua kolom one-hot-nya).
+Imputasi, one-hot, dan Min-Max hanya di-fit pada data latih.
+
+UNSW-NB15: data pengembangan dideduplikasi; data uji dilaporkan utuh dan
+versi dedup (test_dedup).
+CIC-IDS2017: pakai berkas uji terpisah, atau satu berkas yang dibagi 70:30.
 """
 from __future__ import annotations
 
@@ -32,9 +19,6 @@ from sklearn.model_selection import StratifiedGroupKFold, train_test_split
 from sklearn.preprocessing import OneHotEncoder
 
 
-# =============================================================================
-# Utilitas
-# =============================================================================
 def sha256_file(path: str, chunk: int = 1 << 20) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -44,13 +28,13 @@ def sha256_file(path: str, chunk: int = 1 << 20) -> str:
 
 
 def feature_hashes(df: pd.DataFrame, features: List[str]) -> np.ndarray:
-    """Hash 64-bit deterministik per baris vektor fitur untuk deteksi duplikasi lintas partisi."""
+    """Hash per baris, untuk cek duplikat antar-partisi."""
     return pd.util.hash_pandas_object(df[features], index=False).to_numpy()
 
 
 def _stratified_group_split(df: pd.DataFrame, features: List[str], test_size: float,
                             seed: int):
-    """Membagi DataFrame menjadi (train, test) tanpa memecah kelompok vektor fitur identik."""
+    """Split train/test; baris dengan fitur identik tidak boleh terpisah."""
     groups = feature_hashes(df, features)
     n_groups = int(pd.Series(groups).nunique())
     idx = np.arange(len(df))
@@ -75,8 +59,8 @@ def _stratified_group_split(df: pd.DataFrame, features: List[str], test_size: fl
 @dataclass
 class DatasetBundle:
     name: str
-    dev: pd.DataFrame                       # data pengembangan (fitur asli + kolom 'y')
-    test: pd.DataFrame                      # data uji utama
+    dev: pd.DataFrame
+    test: pd.DataFrame
     numeric: List[str]
     categorical: List[str]
     info: Dict = field(default_factory=dict)
@@ -87,9 +71,6 @@ class DatasetBundle:
         return self.numeric + self.categorical
 
 
-# =============================================================================
-# Pemuat dataset
-# =============================================================================
 def load_unsw(train_csv: str, test_csv: str, dedup_dev: bool = True) -> DatasetBundle:
     tr = pd.read_csv(train_csv)
     te = pd.read_csv(test_csv)
@@ -152,13 +133,8 @@ def _clean_cicids_df(csv_path: str, label_col: str = "Label", benign: str = "BEN
 def load_cicids(csv_path: str, test_size: float = 0.30, split_seed: int = 2026,
                 label_col: str = "Label", benign: str = "BENIGN",
                 test_csv: Optional[str] = None) -> DatasetBundle:
-    """
-    Memuat CIC-IDS2017:
-      - Jika `test_csv` diberikan (mode eksperimen utama): `csv_path` sebagai data pengembangan
-        dan `test_csv` sebagai partisi uji independen yang saling lepas (disjoint) dari pilot,
-        dengan pemeriksaan tegas nol irisan hash vektor fitur.
-      - Jika `test_csv` None (mode berkas tunggal / pilot): membagi `csv_path` 70:30 dengan
-        StratifiedGroupKFold berbasis hash vektor fitur identik.
+    """Jika test_csv diisi, csv_path menjadi data pengembangan dan keduanya
+    wajib tidak beririsan. Jika tidak, csv_path dibagi 70:30.
     """
     if test_csv is not None:
         dev, feats, meta_dev = _clean_cicids_df(csv_path, label_col=label_col, benign=benign)
@@ -204,7 +180,7 @@ def load_cicids(csv_path: str, test_size: float = 0.30, split_seed: int = 2026,
 
 
 def drop_constant_features(b: DatasetBundle) -> DatasetBundle:
-    """Fitur konstan diidentifikasi HANYA dari data pengembangan, lalu dibuang dari kandidat."""
+    """Fitur konstan ditentukan dari data pengembangan saja."""
     const = [c for c in b.features if b.dev[c].nunique(dropna=True) <= 1]
     b.numeric = [c for c in b.numeric if c not in const]
     b.categorical = [c for c in b.categorical if c not in const]
@@ -213,13 +189,9 @@ def drop_constant_features(b: DatasetBundle) -> DatasetBundle:
     return b
 
 
-# =============================================================================
-# Prapemrosesan berbasis kelompok fitur asli
-# =============================================================================
 class GroupedPreprocessor:
-    """
-    Imputasi median + Min-Max untuk fitur numerik, one-hot untuk kategorikal.
-    `groups[j]` = indeks kolom matriks hasil transformasi yang dikendalikan bit fitur asli ke-j.
+    """Median + Min-Max (numerik), one-hot (kategorikal).
+    groups[j] berisi indeks kolom milik fitur asli ke-j.
     """
 
     def __init__(self, numeric: List[str], categorical: List[str], min_frequency: float = 0.005):
@@ -240,7 +212,6 @@ class GroupedPreprocessor:
                                 min_frequency=self.min_frequency, sparse_output=False)
             enc.fit(df[[c]].astype(str))
             self.ohe_[c] = enc
-        # Peta kelompok kolom
         self.groups: List[np.ndarray] = []
         pos = 0
         for _ in self.numeric:
@@ -281,10 +252,7 @@ class SearchData:
 
 
 def make_search_data(b: DatasetBundle, n_sub: int, val_ratio: float, seed: int) -> SearchData:
-    """
-    Subsampel terstratifikasi dari data pengembangan -> search-train / search-validation
-    dengan pemisahan kelompok vektor fitur identik agar bebas kebocoran internal (P3).
-    """
+    """Subsampel data pengembangan lalu bagi jadi search-train dan search-val."""
     sub = stratified_subsample(b.dev, n_sub, seed)
     tr, va, _ = _stratified_group_split(sub, b.features, test_size=val_ratio, seed=seed + 1)
     prep = GroupedPreprocessor(b.numeric, b.categorical).fit(tr)
@@ -303,7 +271,6 @@ class FinalData:
 
 def make_final_data(b: DatasetBundle, n_final_train: Optional[int], seed: int,
                     test_df: Optional[pd.DataFrame] = None) -> FinalData:
-    """Data latih akhir (opsional disubsampel, sama untuk semua konfigurasi) + data uji."""
     tr = stratified_subsample(b.dev, n_final_train, seed + 7)
     te = b.test if test_df is None else test_df
     prep = GroupedPreprocessor(b.numeric, b.categorical).fit(tr)
