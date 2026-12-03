@@ -1,8 +1,28 @@
-"""Membuat data dev dan test CIC-IDS2017 dari 8 CSV harian MachineLearningCVE.
-Semua vektor fitur yang muncul di berkas pilot dibuang, dan dev/test tidak
-boleh saling beririsan.
+"""
+build_cicids_disjoint.py
+========================
+Utilitas pembuat partisi pengembangan (`dev`) dan uji (`test`) CIC-IDS2017 untuk
+eksperimen utama yang **100% saling lepas (disjoint)** dari berkas tahap pilot
+(`CICIDS2017_clean_5pct.csv`) menggunakan 8 berkas CSV harian mentah `MachineLearningCVE`.
 
-  py -3.10 -m ablation_bhoa.build_cicids_disjoint --raw-dir <folder MachineLearningCVE>
+Jaminan metodologis (mitigasi P3 & P5, Arp dkk., 2022):
+  1. Membuang kolom identitas (bila ada) + kolom ganda `Fwd Header Length.1`,
+     mempertahankan `Destination Port` (diaudit pada Bab IV), menghapus NaN/Inf dan duplikat.
+  2. Menghitung hash 64-bit seluruh vektor fitur pada berkas pilot (`CICIDS2017_clean_5pct.csv`)
+     lalu membuang seluruh baris ber-hash sama dari korpus gabungan 8 berkas mentah (~95% sisa).
+  3. Membentuk partisi `main_dev` dan `main_test` terstratifikasi berbasis kelompok vektor fitur
+     identik (`StratifiedGroupKFold`) sehingga:
+       - irisan(pilot, main_dev)  == 0 kelompok fitur
+       - irisan(pilot, main_test) == 0 kelompok fitur
+       - irisan(main_dev, main_test) == 0 kelompok fitur
+  4. Menyimpan manifest JSON berisi checksum SHA-256, jumlah baris, dan proporsi kelas.
+
+Contoh pemakaian:
+  py -3.10 -m ablation_bhoa.build_cicids_disjoint ^
+      --raw-dir "C:\\path\\ke\\MachineLearningCVE" ^
+      --pilot-csv "CICIDS2017_clean_5pct.csv" ^
+      --out-dev "CICIDS2017_main_dev.csv" ^
+      --out-test "CICIDS2017_main_test.csv"
 """
 from __future__ import annotations
 
@@ -62,7 +82,10 @@ def _clean_frame(df: pd.DataFrame) -> pd.DataFrame:
 
 def _sample_groups_stratified(df: pd.DataFrame, groups: np.ndarray,
                               target_n: int, seed: int) -> pd.Index:
-    """Subsampel terstratifikasi per kelompok hash, kira-kira sebanyak target_n baris."""
+    """
+    Ambil subsampel mendekati target_n secara terstratifikasi di tingkat KELOMPOK hash fitur
+    (O(N), instan untuk jutaan baris) tanpa pernah memecah kelompok fitur identik.
+    """
     if target_n >= len(df):
         return df.index
     y_bin = (df["Label"] != "BENIGN").astype(np.int8).to_numpy()
@@ -113,16 +136,18 @@ def main():
     if total_need > len(pool):
         raise ValueError(f"Permintaan dev+test ({total_need:,}) melebihi sisa pool ({len(pool):,}).")
 
-    # test diambil dulu, dev dari sisanya
+    # 1. Tarik partisi uji independen terlebih dahulu tanpa memecah kelompok fitur
     test_idx = _sample_groups_stratified(pool, pool_hashes, args.test_size, seed=args.seed)
     test_df = pool.loc[test_idx].reset_index(drop=True)
 
     rem_pool = pool.drop(index=test_idx).reset_index(drop=True)
     rem_hashes = feature_hashes(rem_pool, feats)
 
+    # 2. Tarik partisi pengembangan dari sisa pool yang saling lepas dari test maupun pilot
     dev_idx = _sample_groups_stratified(rem_pool, rem_hashes, args.dev_size, seed=args.seed + 1)
     dev_df = rem_pool.loc[dev_idx].reset_index(drop=True)
 
+    # 3. Verifikasi tegas 0 irisan hash fitur
     h_dev = set(feature_hashes(dev_df, feats).tolist())
     h_test = set(feature_hashes(test_df, feats).tolist())
     assert len(h_dev & pilot_hashes) == 0, "Irisan pilot vs main_dev != 0!"

@@ -1,11 +1,33 @@
-"""Menjalankan eksperimen ablasi LF x LS.
+"""
+run_pilot.py
+============
+Orkestrasi eksperimen studi ablasi LF x LS pada BHOA untuk seleksi fitur NIDS
+(mendukung smoke test, pilot, maupun eksperimen utama terkunci 30 seed / 240 run).
 
+Default parameter sudah dikunci mengikuti Lampiran A proposal (v0.2.0):
+  - hoa_mode         = "matlab" (grazing pbest-x, roam inersia V_prev, delta = G + R)
+  - lf_scale         = 0.05     (konstan, |L| <= 10.0)
+  - budget           = 1500     (N=20 -> T_ref=75, omega=0.95)
+  - search_size      = 2000     (70:30, StratifiedGroup split)
+  - final_train_size = 20000
+  - UNSW-NB15        : deduplikasi data pengembangan aktif secara default +
+                       evaluasi sensitivitas otomatis pada testing-set terdeduplikasi.
+  - CIC-IDS2017      : gunakan `--cicids` + `--cicids-test` (dibuat oleh build_cicids_disjoint.py)
+                       untuk partisi uji independen yang saling lepas dari pilot.
+
+Contoh:
+  # 1) Smoke test cepat (2 seed, anggaran 300)
   py -3.10 -m ablation_bhoa.run_pilot --dataset both --quick
+
+  # 2) Eksperimen utama terkunci (30 seed, 240 run, B=1500):
   py -3.10 -m ablation_bhoa.run_pilot --dataset both --seeds 30 ^
       --cicids CICIDS2017_main_dev.csv --cicids-test CICIDS2017_main_test.csv ^
       --out results/main_ablation
 
-Hasil per dataset disimpan di <out>/<dataset>/.
+Keluaran per dataset (folder --out/<dataset>/):
+  runs.csv, convergence.csv, diagnostics.csv, feature_frequency.csv, baseline.csv,
+  summary_variants.csv, contrasts.csv, plot_*.png, run_config.json
+  (+ *_test_dedup.csv khusus UNSW-NB15 sebagai analisis sensitivitas)
 """
 from __future__ import annotations
 
@@ -84,7 +106,7 @@ def environment_info(threads: int) -> dict:
 
 
 def balanced_order(seed_index: int) -> list:
-    """Rotasi urutan varian antar seed (Latin square)."""
+    """Urutan eksekusi varian diseimbangkan (Latin square 4x4) antar blok seed."""
     base = ["V0", "V1", "V2", "V3"]
     s = seed_index % 4
     return base[s:] + base[:s]
@@ -121,6 +143,7 @@ def run_dataset(name: str, bundle, args, out_dir: str):
     fitness_fn = make_fitness(sd, alpha=args.alpha, k=args.k)
     final_eval = FinalEvaluator(fd, k=args.k)
 
+    # Opsional: evaluator sensitivitas pada testing-set terdeduplikasi (UNSW-NB15)
     dedup_eval = None
     if bundle.test_dedup is not None:
         fd_dedup = make_final_data(bundle, args.final_train_size or None,
@@ -141,7 +164,7 @@ def run_dataset(name: str, bundle, args, out_dir: str):
         i_delta=0.0 if args.hoa_mode == "matlab" else 0.3,
     )
 
-    # baseline semua fitur
+    # ---------------- Baseline seluruh fitur ----------------
     full = np.ones(d, dtype=np.uint8)
     base = final_eval.evaluate(full)
     base.update({"variant": "ALL", "n_selected": d, "search_fitness": fitness_fn(full)})
@@ -204,12 +227,15 @@ def run_dataset(name: str, bundle, args, out_dir: str):
     conv_df.to_csv(os.path.join(out_dir, "convergence.csv"), index=False)
     pd.concat(diags, ignore_index=True).to_csv(os.path.join(out_dir, "diagnostics.csv"), index=False)
 
+    # Frekuensi pemilihan fitur per varian
     fr = pd.DataFrame(np.vstack(freq), columns=bundle.features)
     fr["variant"] = runs["variant"].values
     fr.groupby("variant").mean().T.to_csv(os.path.join(out_dir, "feature_frequency.csv"))
 
+    # Ringkasan dan kontras (partisi uji utama)
     contrasts = _save_stats(runs, args.n_boot, out_dir, suffix="")
 
+    # Ringkasan dan kontras sensitivitas (khusus test_dedup UNSW-NB15)
     if dedup_eval is not None and rows_dedup:
         runs_dd = pd.DataFrame(rows_dedup)
         runs_dd.to_csv(os.path.join(out_dir, "runs_test_dedup.csv"), index=False)
@@ -265,6 +291,7 @@ def make_plots(runs, conv, base, title, out_dir):
     fig.tight_layout(); fig.savefig(os.path.join(out_dir, "plot_boxplots.png"), dpi=200)
     plt.close(fig)
 
+    # Interaction plot (rata-rata fitness)
     m = runs.groupby("variant")["fitness"].mean()
     fig, ax = plt.subplots(figsize=(5, 4))
     ax.plot([0, 1], [m["V0"], m["V1"]], "o-", label="LS off (V0 -> V1)")
